@@ -64,7 +64,8 @@ On Windows 11, you may need **Show more options** first.
 
 The result is saved beside the input as `clip_cutout.mov`, at the source frame
 size. Existing output files are kept and the next file gets a number, such as
-`clip_cutout_2.mov`. Use `-o C:\videos\overlay.mov` to choose an output path.
+`clip_cutout_2.mov`. With `--max-width 960` the name becomes
+`clip_cutout_960w.mov`. Use `-o C:\videos\overlay.mov` to choose an output path.
 An explicitly chosen output path can be overwritten.
 
 ![Video cutout example](docs/ss1.png)
@@ -91,9 +92,9 @@ Useful options:
 --model u2net_human_seg  default model for the rembg backend
 --model isnet-general-use
 --model birefnet-portrait
---shrink 1               shrink the matte edge by N pixels
---blur 1                 soften the matte edge
---alpha-matting          slower edge solver; useful for awkward clips
+--shrink 1               rembg backend only; shrink the matte edge by N pixels
+--blur 1                 rembg backend only; soften the matte edge
+--alpha-matting          rembg backend only; slower edge solver for awkward clips
 --preview                rembg backend only; also write a checkerboard MP4 preview
 --no-audio               do not copy source audio into the MOV
 ```
