@@ -137,6 +137,8 @@ def checkerboard(size: tuple[int, int], tile: int = 24) -> Image.Image:
 def build_alpha_mov_command(ffmpeg: Path, frame_pattern: Path, input_path: Path, output_path: Path, fps: float, include_audio: bool) -> list[str]:
     command = [
         str(ffmpeg),
+        # Otherwise ffmpeg reads the caller's stdin as keys, and a "q" ends the encode early.
+        "-nostdin",
         "-hide_banner",
         "-v",
         "error",
@@ -155,6 +157,7 @@ def build_alpha_mov_command(ffmpeg: Path, frame_pattern: Path, input_path: Path,
 def build_preview_command(ffmpeg: Path, frame_pattern: Path, output_path: Path, fps: float) -> list[str]:
     return [
         str(ffmpeg),
+        "-nostdin",
         "-hide_banner",
         "-v",
         "error",
@@ -169,6 +172,22 @@ def build_preview_command(ffmpeg: Path, frame_pattern: Path, output_path: Path, 
         "yuv420p",
         str(output_path),
     ]
+
+
+def finish_writer(writer, output_path: Path, completed: bool) -> None:
+    """Ends the streaming ffmpeg writer. Unless every frame was sent, kill it first: closing
+    its stdin would let it finish a well-formed but truncated MOV under the final name."""
+    if not completed:
+        writer.kill()
+    try:
+        writer.stdin.close()
+    except OSError:
+        pass
+    returncode = writer.wait()
+    if not completed or returncode != 0:
+        output_path.unlink(missing_ok=True)
+    if completed and returncode != 0:
+        raise RuntimeError(f"ffmpeg failed while writing the MOV (exit {returncode}).")
 
 
 def build_raw_alpha_mov_command(
@@ -441,6 +460,7 @@ def process_rvm_video(
     started = time.perf_counter()
     count = 0
     last_progress_at = started
+    completed = False
 
     try:
         with torch.inference_mode():
@@ -485,10 +505,10 @@ def process_rvm_video(
                             flush=True,
                         )
                     last_progress_at = now
+        completed = True
     finally:
         capture.release()
-        writer.stdin.close()
-        writer.wait()
+        finish_writer(writer, output_path, completed)
 
     return count
 
@@ -575,17 +595,22 @@ def main(argv: list[str] | None = None) -> int:
                 raise RuntimeError("No frames were processed.")
 
             print("Writing transparent MOV...")
-            subprocess.run(
-                build_alpha_mov_command(
-                    ffmpeg=ffmpeg,
-                    frame_pattern=frame_dir / "%06d.png",
-                    input_path=input_path,
-                    output_path=output_path,
-                    fps=fps,
-                    include_audio=not args.no_audio,
-                ),
-                check=True,
-            )
+            try:
+                subprocess.run(
+                    build_alpha_mov_command(
+                        ffmpeg=ffmpeg,
+                        frame_pattern=frame_dir / "%06d.png",
+                        input_path=input_path,
+                        output_path=output_path,
+                        fps=fps,
+                        include_audio=not args.no_audio,
+                    ),
+                    check=True,
+                )
+            except (subprocess.CalledProcessError, KeyboardInterrupt):
+                # Don't leave a partial MOV that looks finished.
+                output_path.unlink(missing_ok=True)
+                raise
 
             if args.preview:
                 preview_dir = Path(temp) / "checker"

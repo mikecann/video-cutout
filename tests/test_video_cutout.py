@@ -143,6 +143,44 @@ class VideoCutoutTests(unittest.TestCase):
         self.assertIn("-shortest", command)
         self.assertEqual("output.mov", command[-1])
 
+    def test_frame_encodes_never_read_the_callers_stdin(self):
+        frames = pathlib.Path("frames/%06d.png")
+        for command in (
+            self.module.build_alpha_mov_command(pathlib.Path("ffmpeg"), frames, pathlib.Path("in.mp4"), pathlib.Path("out.mov"), 30, True),
+            self.module.build_preview_command(pathlib.Path("ffmpeg"), frames, pathlib.Path("out.mp4"), 30),
+        ):
+            self.assertIn("-nostdin", command)
+
+    def fake_writer(self, returncode):
+        class Stdin:
+            def close(self):
+                pass
+        class Writer:
+            killed = False
+            stdin = Stdin()
+            def kill(self):
+                self.killed = True
+            def wait(self):
+                return returncode
+        return Writer()
+
+    def test_interrupted_encode_leaves_no_truncated_mov(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = pathlib.Path(folder) / "clip_cutout.mov"
+            output.write_bytes(b"900 of 9000 frames")
+            writer = self.fake_writer(0)
+            self.module.finish_writer(writer, output, completed=False)
+            self.assertTrue(writer.killed)
+            self.assertFalse(output.exists())
+
+    def test_failed_final_flush_is_an_error_not_done(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = pathlib.Path(folder) / "clip_cutout.mov"
+            output.write_bytes(b"no trailer")
+            with self.assertRaises(RuntimeError):
+                self.module.finish_writer(self.fake_writer(1), output, completed=True)
+            self.assertFalse(output.exists())
+
     def test_raw_alpha_mov_command_streams_rgba(self):
         command = self.module.build_raw_alpha_mov_command(
             ffmpeg=pathlib.Path(r"C:\dev\tools\ffmpeg.exe"),
